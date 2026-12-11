@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>和美立體痛點地圖（原型）</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@5/dist/maplibre-gl.js"></script>
+<style>
+  :root { --ink:#2d2a26; --line:#d8d2c6; --bg:#faf8f4; --accent:#c8553d; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family:"Noto Sans TC", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  #app { display:grid; grid-template-columns: 320px 1fr; height:100%; }
+  aside { overflow-y:auto; border-right:1px solid var(--line); padding:14px 16px 40px; background:#fff; }
+  h1 { font-size:17px; margin:0 0 2px; }
+  .sub { font-size:12px; color:#7a7468; margin-bottom:12px; }
+  h2 { font-size:13px; margin:18px 0 8px; color:#5b554b; letter-spacing:.05em; }
+  .seg { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .seg button, .btn { font:inherit; font-size:13px; padding:7px 8px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; }
+  .seg button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .btn:disabled { opacity:.5; }
+  label.row { display:grid; grid-template-columns:64px 1fr 40px; align-items:center; gap:6px; font-size:13px; margin:6px 0; }
+  label.row output { font-variant-numeric:tabular-nums; text-align:right; color:#7a7468; font-size:12px; }
+  input[type=range] { width:100%; }
+  input[type=text], textarea { width:100%; font:inherit; font-size:13px; padding:5px 7px; border:1px solid var(--line); border-radius:5px; }
+  textarea { resize:vertical; min-height:48px; }
+  .pin { border:1px solid var(--line); border-radius:8px; padding:8px; margin:8px 0; }
+  .pin.sel { border-color:var(--accent); box-shadow:0 0 0 2px #c8553d22; }
+  .pin .hd { display:flex; gap:6px; align-items:center; margin-bottom:6px; }
+  .pin .no { flex:none; width:22px; height:22px; border-radius:50%; background:var(--accent); color:#fff; display:grid; place-items:center; font-size:12px; font-weight:700; }
+  .pin .tools { display:flex; gap:6px; margin-top:6px; }
+  .pin .tools button { font-size:12px; padding:3px 7px; }
+  .note { font-size:12px; color:#7a7468; line-height:1.55; }
+  details.gm { border:1px solid var(--line); border-radius:8px; padding:6px 8px; margin:8px 0; }
+  details.gm summary { font-size:13px; cursor:pointer; color:#5b554b; }
+  details.gm input, details.gm textarea, details.gm button { margin-top:6px; }
+  .chk { font-size:13px; display:flex; gap:6px; align-items:center; }
+  .roads { display:grid; grid-template-columns:1fr 1fr 1fr; gap:2px 6px; max-height:170px; overflow-y:auto; border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .roads label { font-size:12.5px; display:flex; gap:4px; align-items:center; white-space:nowrap; }
+  .gm .ok { color:#2f7a3d; } .gm .err { color:#b23a2a; }
+  .warn { font-size:12px; background:#fff4e5; border:1px solid #f0d2a8; border-radius:6px; padding:6px 8px; margin-top:6px; line-height:1.5; }
+  #stage { position:relative; overflow:hidden; }
+  #map, #overlay { position:absolute; inset:0; }
+  #overlay { pointer-events:none; width:100%; height:100%; }
+  #stage.placing #map canvas { cursor:crosshair !important; }
+  #hint { position:absolute; left:50%; top:14px; transform:translateX(-50%); background:#2d2a26e6; color:#fff; font-size:13px; padding:6px 12px; border-radius:20px; display:none; }
+  #stage.placing #hint { display:block; }
+  .maplibregl-ctrl-attrib { font-size:10px; }
+</style>
+</head>
+<body>
+<div id="app">
+<aside>
+  <h1>和美立體痛點地圖</h1>
+  <div class="sub">原型 v0.3｜範圍：和美高中周邊約 1 平方公里</div>
+
+  <h2>標題</h2>
+  <input type="text" id="title" placeholder="例：第 3 組｜放學路上的五個卡關點">
+
+  <h2>風格</h2>
+  <div class="seg" id="styles"></div>
+
+  <h2>視角</h2>
+  <div class="seg" id="views">
+    <button data-b="0">從南往北看</button>
+    <button data-b="90">從西往東看</button>
+    <button data-b="180">從北往南看</button>
+    <button data-b="270">從東往西看</button>
+  </div>
+  <label class="row">方位角<input type="range" id="bearing" min="-180" max="180" step="1"><output id="bearingV"></output></label>
+  <label class="row">傾斜<input type="range" id="pitch" min="0" max="70" step="1"><output id="pitchV"></output></label>
+  <label class="row">建物高度<input type="range" id="hscale" min="0" max="150" step="5" value="100"><output id="hscaleV"></output></label>
+  <div class="note">建物太高會擋住地面上的痛點時，把「建物高度」往左拉。</div>
+  <div class="warn" id="scaleWarn" hidden>畫面傾斜時，近的地方看起來比較大、遠的比較小。如果你的論點跟「距離多遠」有關，請改用接近俯視（傾斜 0～15 度）的角度。</div>
+
+  <h2>痛點</h2>
+  <button class="btn primary" id="addPin" style="width:100%">＋ 在地圖上點選新增</button>
+  <details class="gm" open>
+    <summary>用 Google 地圖座標新增</summary>
+    <input type="text" id="gmLoc" placeholder="貼上座標或 Google 地圖網址，例：24.11234, 120.49345">
+    <input type="text" id="gmTitle" placeholder="一句話標題">
+    <textarea id="gmDesc" placeholder="說明（可之後再補）"></textarea>
+    <button class="btn" id="gmAdd" style="width:100%">產生點位</button>
+    <div class="note" id="gmMsg"></div>
+    <div class="note">怎麼拿座標：電腦版 Google 地圖在地點上按右鍵，最上面那行數字點一下就複製了。手機版長按地圖放圖釘，上方搜尋列會出現座標。</div>
+  </details>
+  <details class="gm">
+    <summary>一次貼很多筆</summary>
+    <textarea id="bulk" rows="5" placeholder="一行一筆：座標、標題、說明，用 | 或 Tab 隔開。&#10;24.11256, 120.49149 | 校門口機車 | 放學時段..."></textarea>
+    <button class="btn" id="bulkAdd" style="width:100%">全部產生</button>
+    <div class="note" id="bulkMsg"></div>
+  </details>
+  <div id="pins"></div>
+  <h2>地標與路名</h2>
+  <label class="chk"><input type="checkbox" id="showLm" checked> 顯示地標名稱</label>
+  <div class="note" style="margin:8px 0 4px">要顯示哪些路名：</div>
+  <div id="roadList" class="roads"></div>
+  <div class="seg" style="margin-top:6px"><button class="btn" id="roadsMain">只留主要道路</button><button class="btn" id="roadsNone">全部取消</button></div>
+
+  <h2>輸出</h2>
+  <label style="font-size:13px; display:flex; gap:6px; align-items:center"><input type="checkbox" id="withCaptions" checked> 圖片下方附上痛點說明</label>
+  <div class="seg" style="margin-top:8px">
+    <button class="btn" data-scale="2" id="exp2">匯出 PNG（2 倍）</button>
+    <button class="btn" data-scale="3" id="exp3">匯出 PNG（3 倍）</button>
+  </div>
+  <div class="seg" style="margin-top:6px">
+    <button class="btn" id="saveJson">下載小組檔</button>
+    <button class="btn" id="loadJson">讀入小組檔</button>
+  </div>
+  <input type="file" id="fileIn" accept=".json" hidden>
+  <p class="note">資料只存在這台電腦的瀏覽器。換電腦前，先「下載小組檔」，到另一台再「讀入」。</p>
+  <p class="note">圖資：© OpenStreetMap 貢獻者、Overture Maps（部分建物輪廓）。地標模型、樹木與太陽能板位置參考和美高中 DUT 計畫空拍（未公開）。建物高度為估計值，不代表實際樓層。</p>
+</aside>
+<div id="stage">
+  <div id="map"></div>
+  <canvas id="overlay"></canvas>
+  <div id="hint">點一下地圖放置痛點（按 Esc 取消）</div>
+</div>
+</div>
+
+<script type="module">
+import { createModelLayer } from './models.js';
+// ------------------------------------------------------------------
+// 1. 風格設定：每一種風格只是同一組圖層換顏色、換高度倍率
+// ------------------------------------------------------------------
+const STYLES = {
+  clay: { name:'白模', pitch:55, bg:'#e7e2d8', paper:false, aerial:false,
+    road:'#f9f7f2', roadCase:'#d4ccbe', roadOp:1,
+    area:{ school:'#e1dacb', green:'#d0dabd', pitch:'#d6d0c2', track:'#d9cbb6', water:'#c6d4da', parking:'#dfd9cd', market:'#dfd9cd' }, areaOp:1,
+    block:'#d9d1c1', blockK:1, bld:'#f6f3ed', lm:'#da9068', kB:1, kL:1, bldOp:1,
+    flat:false, sketch:false, ink:'#33302b', halo:'#ffffffd9', font:'"Noto Sans TC"' },
+  street: { name:'立體街道', pitch:40, bg:'#efebe3', paper:false, aerial:false,
+    road:'#ffffff', roadCase:'#c3bbad', roadOp:1,
+    area:{ school:'#f1dfbb', green:'#c9e0b8', pitch:'#6aa7b8', track:'#4f97c4', water:'#b3d5e6', parking:'#e4dfd5', market:'#efd5ca' }, areaOp:1,
+    block:'#e3dbcd', blockK:.12, bld:'#d6cdbd', lm:'#c8553d', kB:.22, kL:1, bldOp:1,
+    flat:false, sketch:false, ink:'#2d2a26', halo:'#ffffffe6', font:'"Noto Sans TC"' },
+  sketch: { name:'手繪', pitch:35, bg:'#f2e9d4', paper:true, aerial:false,
+    road:'#fbf7ec', roadCase:null, roadOp:.9,
+    area:{ school:'#e9d6ad', green:'#b9d39f', pitch:'#a9cbd2', track:'#9cc1d8', water:'#a3c8d8', parking:'#e8dcc4', market:'#edcdb8' }, areaOp:.55,
+    block:'#000', blockK:0, bld:'#e3c99c', lm:'#d98a6a', kB:0, kL:.55, bldOp:.88,
+    flat:true, sketch:true, ink:'#4a3926', halo:'#f6eedbcc', font:'"LXGW WenKai TC"' },
+};
+
+// 示範痛點：位置是真的路口，內容是虛構的，只用來展示版面
+const DEMO = [
+  { lon:120.491486, lat:24.112561, title:'校門口機車停等擠進斑馬線', desc:'（示範內容）放學 16:10～16:30，接送機車停在西園路口，行人只能從車陣中間穿過。' },
+  { lon:120.494372, lat:24.113633, title:'五岔路口綠燈太短', desc:'（示範內容）和線路、中正路、西園路交會，行人綠燈約 15 秒，長輩走不完。' },
+  { lon:120.494848, lat:24.108583, title:'騎樓高低差，推車只能走車道', desc:'（示範內容）鹿和路騎樓每戶高度不同，還停滿機車，推嬰兒車只能下到車道。' },
+];
+const STORE = 'hemei3d-v1';
+
+let state = JSON.parse(localStorage.getItem(STORE) || 'null') || {
+  title:'', style:'clay', hscale:100, showLm:true, withCaptions:true, roads:['道周路','鹿和路','彰美路'],
+  camera:{ center:[120.4945, 24.1122], zoom:16.4, bearing:-20, pitch:55 },
+  pins: DEMO.map((p,i)=>({ id:i+1, ...p })),
+};
+if (!STYLES[state.style]) state.style = 'clay';
+if (!state.roads) state.roads = ['道周路','鹿和路','彰美路'];
+const MAIN_ROADS = ['道周路','鹿和路','彰美路'];
+let selected = null, placing = null, landmarks = [], paperImg = null, roadData = { roads:[], labels:[] }, modelCtl = null, dataBounds = null;
+
+// ------------------------------------------------------------------
+// 2. 地圖
+// ------------------------------------------------------------------
+const map = window._map = new maplibregl.Map({
+  container:'map',
+  style:{ version:8, sources:{}, layers:[{ id:'bg', type:'background', paint:{ 'background-color':'#e7e2d8' } }] },
+  center:state.camera.center, zoom:state.camera.zoom, bearing:state.camera.bearing, pitch:state.camera.pitch,
+  minZoom:14.8, maxZoom:20, maxPitch:70,
+  maxBounds:[[120.484, 24.102],[120.505, 24.123]],
+  canvasContextAttributes:{ preserveDrawingBuffer:true }, preserveDrawingBuffer:true,
+  attributionControl:{ compact:true, customAttribution:'© OpenStreetMap 貢獻者 · Overture Maps' },
+});
+
+// 公尺 → 螢幕像素（緯度 24.11 度附近）
+const MPP0 = 156543.03 * Math.cos(24.112 * Math.PI/180);
+const meters = expr => ['interpolate',['exponential',2],['zoom'], 14, ['*', expr, 2**14/MPP0], 21, ['*', expr, 2**21/MPP0]];
+
+map.on('load', async () => {
+  const aerialMeta = await (await fetch('data/extent.json')).json();
+  landmarks = await (await fetch('data/landmarks.json')).json();
+  roadData = await (await fetch('data/roadlabels.json')).json();
+  const modelData = await (await fetch('data/models.json')).json();
+  const xs = aerialMeta.coordinates.map(c=>c[0]), ys = aerialMeta.coordinates.map(c=>c[1]);
+  dataBounds = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  for (const n of ['areas','roads','blocks','buildings','sketch'])
+    map.addSource(n, { type:'geojson', data:`data/${n}.geojson` });
+
+  map.addLayer({ id:'areas', type:'fill', source:'areas', paint:{} });
+  // 跑道分道線：沿跑道外框往內畫幾圈白線
+  for (const [i, off] of [0, 1.2, 2.4, 3.6, 4.8, 6.0].entries())
+    map.addLayer({ id:`lane${i}`, type:'line', source:'areas', filter:['==',['get','kind'],'track'],
+      paint:{ 'line-color':'#ffffff', 'line-opacity':.75, 'line-width':.8, 'line-offset': meters(['literal', off]) } });
+  map.addLayer({ id:'road-case', type:'line', source:'roads', filter:['!=',['get','kind'],'waterway'],
+    layout:{ 'line-cap':'round', 'line-join':'round' }, paint:{ 'line-width': meters(['+',['get','w'],2]) } });
+  map.addLayer({ id:'road', type:'line', source:'roads', filter:['!=',['get','kind'],'waterway'],
+    layout:{ 'line-cap':'round', 'line-join':'round' }, paint:{ 'line-width': meters(['get','w']) } });
+  map.addLayer({ id:'bld-flat', type:'fill', source:'buildings', paint:{} });
+  map.addLayer({ id:'sketch-road', type:'line', source:'sketch', filter:['==',['get','kind'],'road'],
+    layout:{ 'line-cap':'round' }, paint:{ 'line-width':['case',['==',['get','pass'],0],1.1,.6], 'line-opacity':['case',['==',['get','pass'],0],.75,.45] } });
+  map.addLayer({ id:'sketch-bld', type:'line', source:'sketch', filter:['==',['get','kind'],'bld'],
+    layout:{ 'line-cap':'round', 'line-join':'round' }, paint:{ 'line-width':['case',['==',['get','lm'],1],1.4,.8], 'line-opacity':['case',['==',['get','pass'],0],.85,.5] } });
+  map.addLayer({ id:'blocks', type:'fill-extrusion', source:'blocks', paint:{ 'fill-extrusion-vertical-gradient':true } });
+  map.addLayer({ id:'bld', type:'fill-extrusion', source:'buildings', paint:{ 'fill-extrusion-vertical-gradient':true } });
+  map.setLight({ anchor:'map', position:[1.4, 200, 35], intensity:.45, color:'#ffffff' });
+  modelCtl = createModelLayer(map, modelData, [(dataBounds[0]+dataBounds[2])/2, (dataBounds[1]+dataBounds[3])/2]);
+  map.addLayer(modelCtl.layer);
+
+  await document.fonts.load('16px "LXGW WenKai TC"'); await document.fonts.load('bold 16px "Noto Sans TC"');
+  paperImg = makePaper(512);
+  applyStyle(state.style);
+  buildUI();
+  map.on('render', drawLive);
+  map.on('moveend', () => { state.camera = cam(); save(); syncSliders(); });
+  map.on('move', syncSliders);
+  map.on('click', onMapClick);
+  resizeOverlay();
+});
+window.addEventListener('resize', resizeOverlay);
+
+const cam = () => ({ center:map.getCenter().toArray(), zoom:map.getZoom(), bearing:map.getBearing(), pitch:map.getPitch() });
+
+function applyStyle(key) {
+  const s = STYLES[key]; state.style = key;
+  const k = state.hscale/100;
+  const vis = (id,on) => map.setLayoutProperty(id,'visibility',on?'visible':'none');
+  map.setPaintProperty('bg','background-color', s.bg);
+  map.setPaintProperty('bg','background-opacity', s.paper ? 0 : 1);
+  for (let i = 0; i < 6; i++) vis(`lane${i}`, !s.paper || i % 2 === 0);
+  document.getElementById('stage').style.background = s.paper ? `url(${paperImg.toDataURL()}) ${s.bg}` : s.bg;
+  vis('areas', s.areaOp>0);
+  map.setPaintProperty('areas','fill-color',['match',['get','kind'], ...Object.entries(s.area).flat(), '#ddd']);
+  map.setPaintProperty('areas','fill-opacity', s.areaOp);
+  vis('road-case', !!s.roadCase && s.roadOp>0); if (s.roadCase) map.setPaintProperty('road-case','line-color', s.roadCase);
+  vis('road', s.roadOp>0); map.setPaintProperty('road','line-color', s.road); map.setPaintProperty('road','line-opacity', s.roadOp);
+  vis('bld-flat', s.flat);
+  map.setPaintProperty('bld-flat','fill-color',['case',['==',['get','lm'],1], s.lm, s.bld]);
+  map.setPaintProperty('bld-flat','fill-opacity', .55);
+  vis('sketch-road', s.sketch); vis('sketch-bld', s.sketch);
+  map.setPaintProperty('sketch-road','line-color', s.ink); map.setPaintProperty('sketch-bld','line-color', s.ink);
+  vis('blocks', s.blockK>0);
+  map.setPaintProperty('blocks','fill-extrusion-color', s.block);
+  map.setPaintProperty('blocks','fill-extrusion-height', ['*',['get','h'], s.blockK]);
+  vis('bld', (s.kB>0 || s.kL>0) && k>0);
+  map.setPaintProperty('bld','fill-extrusion-color',['case',['==',['get','lm'],1], s.lm, s.bld]);
+  map.setPaintProperty('bld','fill-extrusion-height',['*',['get','h'],['case',['==',['get','lm'],1], s.kL*k, s.kB*k]]);
+  map.setPaintProperty('bld','fill-extrusion-opacity', s.bldOp || .01);
+  const notCustom = ['!=',['get','custom'],1];
+  map.setFilter('bld', s.flat ? ['all',['==',['get','lm'],1], notCustom] : notCustom);
+  map.setFilter('bld-flat', notCustom);
+  modelCtl?.setStyle(key, k);
+  save(); renderStyleButtons();
+}
+
+// ------------------------------------------------------------------
+// 3. 疊加層：痛點、地標、指北、比例尺都畫在 2D canvas 上
+//    （好處：永遠不會被建物擋住，字型也能自己決定）
+// ------------------------------------------------------------------
+const overlay = document.getElementById('overlay');
+function resizeOverlay() {
+  const r = overlay.getBoundingClientRect(), d = devicePixelRatio;
+  overlay.width = r.width*d; overlay.height = r.height*d; drawLive();
+}
+function drawLive() {
+  const ctx = overlay.getContext('2d'), d = devicePixelRatio;
+  ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,overlay.width,overlay.height);
+  ctx.setTransform(d,0,0,d,0,0);
+  drawOverlay(ctx, overlay.width/d, overlay.height/d);
+}
+
+function drawOverlay(ctx, W, H) {
+  const s = STYLES[state.style];
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();   // 不要畫出地圖範圍
+  drawRoadLabels(ctx, W, H, s);
+  const lmBoxes = [];
+  if (state.showLm) for (const l of landmarks) {
+    const p = map.project([l.lon, l.lat]);
+    if (p.x<0||p.y<0||p.x>W||p.y>H) continue;
+    const lift = l.kind==='model' ? 26 + map.getPitch()*.25 : l.kind==='park' || l.kind==='place' ? 0 : 8;
+    ctx.font = `700 13px ${s.font}`;
+    if (lift > 10) { ctx.strokeStyle = s.ink; ctx.globalAlpha=.6; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(p.x,p.y); ctx.lineTo(p.x,p.y-lift+4); ctx.stroke(); ctx.globalAlpha=1; }
+    // 跟已經放好的地標名稱重疊時，往下或往上挪
+    const tw = ctx.measureText(l.name).width;
+    let y = p.y - lift;
+    for (const dy of [0, 18, -18, 34, -34]) {
+      const b = { x0:p.x-tw/2-3, x1:p.x+tw/2+3, y0:p.y-lift+dy-16, y1:p.y-lift+dy+2 };
+      if (!lmBoxes.some(o => !(b.x1<o.x0||b.x0>o.x1||b.y1<o.y0||b.y0>o.y1))) { y = p.y-lift+dy; lmBoxes.push(b); break; }
+    }
+    haloText(ctx, l.name, p.x, y, l.kind==='park' ? (s.ink==='#ffffff'?'#e8ffe0':'#3d6b34') : s.ink, s.halo, 'center', 3);
+    if (lift <= 10 && l.kind!=='park' && l.kind!=='place') { ctx.fillStyle = s.ink; ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, 7); ctx.fill(); }
+  }
+  const pitch = map.getPitch();
+  const stem = 38 + pitch*0.9;
+  state.pins.forEach((pin, i) => {
+    const p = map.project([pin.lon, pin.lat]);
+    if (p.x<-50||p.y<-50||p.x>W+50||p.y>H+50) return;
+    const top = { x:p.x, y:p.y - stem };
+    // 地面上的落點
+    ctx.fillStyle = '#c8553d55';
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, 11, 11*Math.max(.35, Math.cos(pitch*Math.PI/180)), 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#c8553d'; ctx.beginPath(); ctx.arc(p.x, p.y, 3.5, 0, 7); ctx.fill();
+    // 竿子
+    ctx.strokeStyle = s.ink === '#ffffff' ? '#fff' : '#c8553d'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+    // 編號圓
+    const r = 13;
+    ctx.fillStyle = '#c8553d'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(top.x, top.y-r, r, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = `700 14px "Noto Sans TC"`; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(String(i+1), top.x, top.y-r+1);
+    // 標題牌
+    if (pin.title) {
+      ctx.font = `700 14px ${s.font}`;
+      const tw = ctx.measureText(pin.title).width, padX=8, h=24;
+      const left = p.x > W*0.62;  // 靠右的痛點，牌子往左長
+      const bx = left ? top.x - r - 6 - tw - padX*2 : top.x + r + 6, by = top.y - r - h/2;
+      ctx.fillStyle = s.paper ? '#fbf6e9f2' : '#fffffff2';
+      ctx.strokeStyle = pin.id===selected ? '#c8553d' : '#00000026'; ctx.lineWidth = pin.id===selected?2:1;
+      roundRect(ctx, bx, by, tw+padX*2, h, 5); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#2d2a26'; ctx.textAlign='left'; ctx.textBaseline='middle';
+      ctx.fillText(pin.title, bx+padX, by+h/2+1);
+    }
+  });
+  ctx.restore();
+  drawCompass(ctx, W-48, 52, s);
+  drawScale(ctx, 18, H-26, W, H, s);
+}
+
+// 路名：沿著道路一個字一個字排，字保持正立（台灣地圖常見的寫法）
+function drawRoadLabels(ctx, W, H, s) {
+  const on = new Set(state.roads); if (!on.size) return;
+  const size = 13.5, gap = size * 1.12, placed = [];
+  ctx.font = `700 ${size}px ${s.font}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+  for (const lab of roadData.labels) {
+    if (!on.has(lab.base)) continue;
+    let pts = lab.path.map(c => map.project(c));
+    if (pts.every(p => p.x<0||p.y<0||p.x>W||p.y>H)) continue;
+    const dx = pts.at(-1).x - pts[0].x, dy = pts.at(-1).y - pts[0].y;
+    if ((Math.abs(dx) >= Math.abs(dy) && dx < 0) || (Math.abs(dy) > Math.abs(dx) && dy < 0)) pts = pts.reverse();
+    const cum = [0]; for (let i=1;i<pts.length;i++) cum.push(cum[i-1] + Math.hypot(pts[i].x-pts[i-1].x, pts[i].y-pts[i-1].y));
+    const chars = [...lab.name], total = chars.length * gap, Ltot = cum.at(-1);
+    if (Ltot < total * 1.05) continue;
+    const at = d => { let i = 1; while (i < cum.length-1 && cum[i] < d) i++; const t = (d-cum[i-1])/((cum[i]-cum[i-1])||1); return { x: pts[i-1].x+(pts[i].x-pts[i-1].x)*t, y: pts[i-1].y+(pts[i].y-pts[i-1].y)*t }; };
+    const pos = chars.map((_, i) => at(Ltot/2 - total/2 + (i+.5)*gap));
+    const box = { x0: Math.min(...pos.map(p=>p.x))-size, x1: Math.max(...pos.map(p=>p.x))+size, y0: Math.min(...pos.map(p=>p.y))-size, y1: Math.max(...pos.map(p=>p.y))+size };
+    if (box.x1<0||box.y1<0||box.x0>W||box.y0>H) continue;
+    if (placed.some(b => !(box.x1<b.x0||box.x0>b.x1||box.y1<b.y0||box.y0>b.y1))) continue;
+    placed.push(box);
+    chars.forEach((ch, i) => {
+      ctx.lineJoin='round'; ctx.lineWidth = 4; ctx.strokeStyle = s.halo; ctx.strokeText(ch, pos[i].x, pos[i].y);
+      ctx.fillStyle = s.ink==='#ffffff' ? '#fff' : '#5a5348'; ctx.fillText(ch, pos[i].x, pos[i].y);
+    });
+  }
+}
+
+function drawCompass(ctx, x, y, s) {
+  const b = map.getBearing()*Math.PI/180;
+  ctx.save(); ctx.translate(x,y);
+  ctx.fillStyle = s.paper ? '#f6eedbdd' : '#ffffffdd'; ctx.beginPath(); ctx.arc(0,0,26,0,7); ctx.fill();
+  ctx.strokeStyle='#0002'; ctx.lineWidth=1; ctx.stroke();
+  ctx.rotate(-b);
+  ctx.fillStyle='#c8553d'; ctx.beginPath(); ctx.moveTo(0,-19); ctx.lineTo(6,2); ctx.lineTo(-6,2); ctx.fill();
+  ctx.fillStyle='#8a8478'; ctx.beginPath(); ctx.moveTo(0,19); ctx.lineTo(6,2); ctx.lineTo(-6,2); ctx.fill();
+  ctx.restore();
+  // 「北」字跟著箭頭位置走，但保持正立
+  ctx.fillStyle='#2d2a26'; ctx.font=`700 11px ${s.font}`; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('北', x - 34*Math.sin(b), y - 34*Math.cos(b));
+}
+
+function drawScale(ctx, x, y, W, H, s) {
+  // 以畫面中央附近量 100 公尺有多少像素；傾斜時只對中央有效
+  const c = map.unproject([W/2, H*0.6]);
+  const dLon = 100 / (111320*Math.cos(c.lat*Math.PI/180));
+  const a = map.project(c), b = map.project([c.lng + dLon, c.lat]);
+  const px = Math.hypot(b.x-a.x, b.y-a.y);
+  if (!isFinite(px) || px < 10) return;
+  const meters = px > 220 ? 50 : px < 45 ? 200 : 100, len = px*meters/100;
+  const label = `${meters} 公尺${map.getPitch()>15?'（僅畫面中央）':''}`;
+  ctx.font=`12px ${s.font}`;
+  ctx.fillStyle = s.paper ? '#f6eedbdd' : '#ffffffdd';
+  roundRect(ctx, x-8, y-22, Math.max(len, ctx.measureText(label).width)+16, 32, 5); ctx.fill();
+  ctx.strokeStyle='#2d2a26'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(x,y-4); ctx.lineTo(x,y); ctx.lineTo(x+len,y); ctx.lineTo(x+len,y-4); ctx.stroke();
+  ctx.fillStyle='#2d2a26'; ctx.font=`12px ${s.font}`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+  ctx.fillText(label, x, y-7);
+}
+
+function haloText(ctx, t, x, y, fill, halo, align, w) {
+  ctx.textAlign = align; ctx.textBaseline = 'bottom';
+  ctx.lineJoin='round'; ctx.strokeStyle = halo; ctx.lineWidth = w*2; ctx.strokeText(t, x, y);
+  ctx.fillStyle = fill; ctx.fillText(t, x, y);
+}
+function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+
+// 程式產生的紙張紋理（不必外部圖檔）
+function makePaper(n) {
+  const c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'), img = g.createImageData(n, n);
+  for (let i=0;i<img.data.length;i+=4) {
+    const v = 236 + Math.random()*14 - 7;
+    img.data[i]=v+6; img.data[i+1]=v-2; img.data[i+2]=v-20; img.data[i+3]=255;
+  }
+  g.putImageData(img,0,0);
+  g.globalAlpha = .05; g.strokeStyle = '#7a5a30';
+  for (let i=0;i<260;i++){ const x=Math.random()*n,y=Math.random()*n,a=Math.random()*6.3,l=6+Math.random()*18;
+    g.beginPath(); g.moveTo(x,y); g.lineTo(x+Math.cos(a)*l,y+Math.sin(a)*l); g.stroke(); }
+  return c;
+}
+
+// ------------------------------------------------------------------
+// 4. 匯出：先把地圖用高解析度重畫一次，再把疊加層與說明一起畫進同一張圖
+// ------------------------------------------------------------------
+async function exportPNG(scale) {
+  const btns = document.querySelectorAll('[data-scale]'); btns.forEach(b=>b.disabled=true);
+  const W = overlay.clientWidth, H = overlay.clientHeight, s = STYLES[state.style];
+  const old = map.getPixelRatio();
+  try {
+    map.setPixelRatio(scale);
+    await new Promise(r => { map.once('idle', r); map.triggerRepaint(); });
+    const pins = state.withCaptions ? state.pins.filter(p=>p.title||p.desc) : [];
+    const titleH = state.title ? 56 : 0;
+    const capH = pins.length ? captionHeight(pins, W, s) : 0;
+    const out = document.createElement('canvas');
+    out.width = W*scale; out.height = (H+titleH+capH)*scale;
+    const ctx = out.getContext('2d'); ctx.scale(scale, scale);
+    ctx.fillStyle = s.paper ? s.bg : '#ffffff'; ctx.fillRect(0,0,W,H+titleH+capH);
+    if (s.paper) { ctx.fillStyle = ctx.createPattern(paperImg,'repeat'); ctx.fillRect(0,0,W,H+titleH+capH); }
+    if (state.title) {
+      ctx.fillStyle='#2d2a26'; ctx.font=`700 24px ${s.font}`; ctx.textAlign='left'; ctx.textBaseline='middle';
+      ctx.fillText(state.title, 20, titleH/2+2);
+    }
+    ctx.save(); ctx.translate(0, titleH);
+    if (!s.paper) { ctx.fillStyle = s.bg; ctx.fillRect(0,0,W,H); }
+    ctx.drawImage(map.getCanvas(), 0, 0, W, H);
+    drawOverlay(ctx, W, H);
+    ctx.fillStyle = s.ink==='#ffffff' ? '#ffffffcc' : '#00000080'; ctx.font='10px "Noto Sans TC"'; ctx.textAlign='right'; ctx.textBaseline='bottom';
+    ctx.fillText('圖資 © OpenStreetMap 貢獻者、Overture Maps；建物高度為估計值', W-8, H-6);
+    ctx.restore();
+    if (capH) drawCaptions(ctx, pins, 0, H+titleH, W, s);
+    const a = document.createElement('a');
+    a.download = `和美痛點地圖_${s.name}_${new Date().toISOString().slice(0,10)}.png`;
+    a.href = out.toDataURL('image/png'); a.click();
+  } finally {
+    map.setPixelRatio(old); btns.forEach(b=>b.disabled=false);
+  }
+}
+
+function wrap(ctx, text, maxW) {
+  const lines=[]; let cur='';
+  for (const ch of text) { if (ctx.measureText(cur+ch).width > maxW && cur) { lines.push(cur); cur=ch; } else cur+=ch; }
+  if (cur) lines.push(cur); return lines;
+}
+function captionLayout(pins, W, s) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  const cols = W > 900 ? 3 : W > 560 ? 2 : 1, gap = 18, pad = 20;
+  const cw = (W - pad*2 - gap*(cols-1)) / cols;
+  ctx.font = `14px ${s.font}`;
+  const items = pins.map((p,i) => ({ p, n: state.pins.indexOf(p)+1, lines: wrap(ctx, p.desc||'', cw-30) }));
+  const hs = items.map(it => 22 + it.lines.length*20 + 12);
+  const rows = []; for (let i=0;i<items.length;i+=cols) rows.push(Math.max(...hs.slice(i,i+cols)));
+  return { cols, cw, gap, pad, items, rows };
+}
+function captionHeight(pins, W, s) { const L = captionLayout(pins, W, s); return L.rows.reduce((a,b)=>a+b,0) + 32; }
+function drawCaptions(ctx, pins, x0, y0, W, s) {
+  const L = captionLayout(pins, W, s);
+  let y = y0 + 18;
+  L.items.forEach((it, i) => {
+    const col = i % L.cols, row = Math.floor(i / L.cols);
+    if (col===0 && row>0) y += L.rows[row-1];
+    const x = x0 + L.pad + col*(L.cw+L.gap);
+    ctx.fillStyle='#c8553d'; ctx.beginPath(); ctx.arc(x+11, y+11, 11, 0, 7); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.font='700 12px "Noto Sans TC"'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(it.n, x+11, y+12);
+    ctx.fillStyle='#2d2a26'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+    ctx.font=`700 15px ${s.font}`; ctx.fillText(it.p.title||'', x+30, y+16);
+    ctx.font=`14px ${s.font}`; ctx.fillStyle='#4a453d';
+    it.lines.forEach((ln, k) => ctx.fillText(ln, x+30, y+40+k*20));
+  });
+}
+
+// ------------------------------------------------------------------
+// 5. 側欄
+// ------------------------------------------------------------------
+const $ = id => document.getElementById(id);
+function save() { localStorage.setItem(STORE, JSON.stringify(state)); }
+
+function renderStyleButtons() {
+  $('styles').innerHTML = '';
+  for (const [k, s] of Object.entries(STYLES)) {
+    const b = document.createElement('button'); b.textContent = s.name; b.className = k===state.style?'on':'';
+    b.onclick = () => { applyStyle(k); map.easeTo({ pitch:s.pitch, duration:600 }); };
+    $('styles').appendChild(b);
+  }
+}
+function syncSliders() {
+  $('bearing').value = Math.round(map.getBearing()); $('bearingV').value = Math.round(map.getBearing())+'°';
+  $('pitch').value = Math.round(map.getPitch()); $('pitchV').value = Math.round(map.getPitch())+'°';
+  $('hscaleV').value = state.hscale+'%';
+  $('scaleWarn').hidden = map.getPitch() <= 15;
+}
+function buildUI() {
+  $('title').value = state.title; $('title').oninput = e => { state.title = e.target.value; save(); };
+  $('hscale').value = state.hscale;
+  $('hscale').oninput = e => { state.hscale = +e.target.value; applyStyle(state.style); syncSliders(); };
+  $('bearing').oninput = e => map.setBearing(+e.target.value);
+  $('pitch').oninput = e => map.setPitch(+e.target.value);
+  document.querySelectorAll('#views button').forEach(b => b.onclick = () => map.easeTo({ bearing:+b.dataset.b, duration:800 }));
+  $('showLm').checked = state.showLm; $('showLm').onchange = e => { state.showLm = e.target.checked; save(); drawLive(); };
+  $('withCaptions').checked = state.withCaptions; $('withCaptions').onchange = e => { state.withCaptions = e.target.checked; save(); };
+  $('addPin').onclick = () => startPlacing('new');
+  $('gmAdd').onclick = () => {
+    const r = parseLoc($('gmLoc').value);
+    const msg = $('gmMsg');
+    if (r.error) { msg.innerHTML = `<span class="err">${r.error}</span>`; return; }
+    const warn = outOfRange(r) ? '（注意：這個點在地圖範圍外，地圖上看不到）' : r.approx ? '（這個網址只有畫面中心，位置可能不準，建議改貼座標）' : '';
+    addPin(r.lng, r.lat, $('gmTitle').value.trim(), $('gmDesc').value.trim());
+    msg.innerHTML = `<span class="ok">已新增第 ${state.pins.length} 點</span>${warn}`;
+    $('gmLoc').value = $('gmTitle').value = $('gmDesc').value = '';
+    map.easeTo({ center:[r.lng, r.lat], duration:700 });
+  };
+  $('bulkAdd').onclick = () => {
+    const lines = $('bulk').value.split(/\n/).map(x=>x.trim()).filter(Boolean);
+    let ok = 0; const bad = [];
+    lines.forEach((ln, i) => {
+      const r = parseLoc(ln);
+      if (r.error) { bad.push(i+1); return; }
+      const rest = ln.replace(r.raw, '').split(/[\t|｜]/).map(x=>x.trim()).filter(Boolean);
+      addPin(r.lng, r.lat, rest[0]||'', rest.slice(1).join(' ')); ok++;
+    });
+    $('bulkMsg').innerHTML = `<span class="ok">新增 ${ok} 點</span>` + (bad.length ? `<span class="err">；第 ${bad.join('、')} 行讀不到座標</span>` : '');
+    if (ok) $('bulk').value = '';
+  };
+  renderRoadList();
+  $('roadsMain').onclick = () => { state.roads = [...MAIN_ROADS]; save(); renderRoadList(); drawLive(); };
+  $('roadsNone').onclick = () => { state.roads = []; save(); renderRoadList(); drawLive(); };
+  $('exp2').onclick = () => exportPNG(2); $('exp3').onclick = () => exportPNG(3);
+  $('saveJson').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 1)], { type:'application/json' }));
+    a.download = `和美痛點地圖_${state.title||'未命名'}.json`; a.click();
+  };
+  $('loadJson').onclick = () => $('fileIn').click();
+  $('fileIn').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { state = { ...state, ...JSON.parse(await f.text()) }; save(); location.reload(); }
+    catch { $('fileIn').value=''; console.warn('小組檔格式不對'); }
+  };
+  document.addEventListener('keydown', e => { if (e.key==='Escape') stopPlacing(); });
+  renderPins(); syncSliders(); renderStyleButtons();
+}
+function renderPins() {
+  $('pins').innerHTML = '';
+  state.pins.forEach((p, i) => {
+    const el = document.createElement('div'); el.className = 'pin' + (p.id===selected?' sel':'');
+    el.innerHTML = `<div class="hd"><span class="no">${i+1}</span><input type="text" placeholder="一句話標題（12 字內最好）"></div>
+      <textarea placeholder="說明：你看到什麼？什麼時間？誰受影響？"></textarea>
+      <div class="tools"><button class="btn" data-a="go">飛過去</button><button class="btn" data-a="move">重新定位</button><button class="btn" data-a="up">上移</button><button class="btn" data-a="del">刪除</button></div>`;
+    const [ti, de] = [el.querySelector('input'), el.querySelector('textarea')];
+    ti.value = p.title||''; de.value = p.desc||'';
+    ti.oninput = () => { p.title = ti.value; save(); drawLive(); };
+    de.oninput = () => { p.desc = de.value; save(); };
+    el.onfocusin = () => { if (selected!==p.id) { selected = p.id; drawLive(); el.classList.add('sel'); } };
+    el.querySelector('[data-a=go]').onclick = () => map.easeTo({ center:[p.lon,p.lat], zoom:Math.max(map.getZoom(),17.2), duration:700 });
+    el.querySelector('[data-a=move]').onclick = () => startPlacing(p.id);
+    el.querySelector('[data-a=up]').onclick = () => { if (i>0) { [state.pins[i-1], state.pins[i]] = [state.pins[i], state.pins[i-1]]; save(); renderPins(); drawLive(); } };
+    el.querySelector('[data-a=del]').onclick = () => { state.pins.splice(i,1); save(); renderPins(); drawLive(); };
+    $('pins').appendChild(el);
+  });
+}
+function renderRoadList() {
+  $('roadList').innerHTML = '';
+  for (const r of roadData.roads) {
+    const l = document.createElement('label');
+    l.innerHTML = `<input type="checkbox"> ${r.base}`;
+    const cb = l.querySelector('input'); cb.checked = state.roads.includes(r.base);
+    cb.onchange = () => { state.roads = cb.checked ? [...new Set([...state.roads, r.base])] : state.roads.filter(x=>x!==r.base); save(); drawLive(); };
+    $('roadList').appendChild(l);
+  }
+}
+function addPin(lon, lat, title, desc) {
+  const id = Math.max(0, ...state.pins.map(p=>p.id)) + 1;
+  state.pins.push({ id, lon, lat, title, desc }); selected = id;
+  save(); renderPins(); drawLive();
+}
+function outOfRange(r) { const b = dataBounds; return r.lng < b[0] || r.lng > b[2] || r.lat < b[1] || r.lat > b[3]; }
+
+// 解析 Google 地圖貼上的各種格式
+function parseLoc(text) {
+  const t = (text||'').trim();
+  if (!t) return { error:'請先貼上座標或網址' };
+  if (/maps\.app\.goo\.gl|goo\.gl\/maps/.test(t)) return { error:'分享短網址讀不到座標。請在 Google 地圖上按右鍵（手機長按），複製那串數字座標再貼上。' };
+  let m;
+  const ok = (lat, lng, raw, approx=false) => (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) ? { lat, lng, raw, approx } : { error:'座標數字不合理' };
+  if ((m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/))) return ok(+m[1], +m[2], t.match(/\S*!3d\S*/)?.[0] || m[0]);
+  if ((m = t.match(/[?&](?:q|query|ll|destination|center)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/))) return ok(+m[1], +m[2], t.match(/\S*[?&](?:q|query|ll|destination|center)=\S*/)?.[0] || m[0]);
+  if ((m = t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/))) return ok(+m[1], +m[2], t.match(/\S*@\S*/)?.[0] || m[0], true);
+  if ((m = t.match(/(\d+)°\s*(\d+)['′]\s*([\d.]+)["″]?\s*([NS])[\s,]*(\d+)°\s*(\d+)['′]\s*([\d.]+)["″]?\s*([EW])/i))) {
+    const lat = (+m[1] + m[2]/60 + m[3]/3600) * (/s/i.test(m[4])?-1:1), lng = (+m[5] + m[6]/60 + m[7]/3600) * (/w/i.test(m[8])?-1:1);
+    return ok(lat, lng, m[0]);
+  }
+  if ((m = t.match(/(-?\d{1,3}\.\d{3,})\s*[,，、\s]\s*(-?\d{1,3}\.\d{3,})/))) {
+    let a = +m[1], b = +m[2];
+    if (Math.abs(a) > 90) [a, b] = [b, a];   // 有人貼成「經度, 緯度」
+    return ok(a, b, m[0]);
+  }
+  return { error:'讀不到座標。請貼「24.11234, 120.49345」這種格式，或完整的 Google 地圖網址。' };
+}
+function startPlacing(target) { placing = target; $('stage').classList.add('placing'); }
+function stopPlacing() { placing = null; $('stage').classList.remove('placing'); }
+function onMapClick(e) {
+  if (placing === null) return;
+  const { lng, lat } = e.lngLat;
+  if (placing === 'new') {
+    const id = Math.max(0, ...state.pins.map(p=>p.id)) + 1;
+    state.pins.push({ id, lon:lng, lat, title:'', desc:'' }); selected = id;
+  } else {
+    const p = state.pins.find(p=>p.id===placing); if (p) { p.lon = lng; p.lat = lat; }
+  }
+  stopPlacing(); save(); renderPins(); drawLive();
+  if (placing === null && selected) { const inputs = document.querySelectorAll('.pin input'); inputs[inputs.length-1]?.focus(); }
+}
+</script>
+</body>
+</html>

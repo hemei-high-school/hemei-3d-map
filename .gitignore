@@ -1,0 +1,12 @@
+.venv/
+# 原始空拍（516 MB，屬大型素材，走 NAS 不進 git）
+data/aerial/
+# 可重新下載的原始圖資
+data/osm_raw.osm
+data/overture_buildings.geojson
+.DS_Store
+# 高解析度空拍裁切（量測用，含民宅細節，不公開）
+data/crops/
+data/osm_raw.json
+__pycache__/
+data/aerial_small.webp
